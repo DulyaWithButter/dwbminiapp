@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Дуля с маслом</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@900&family=Manrope:wght@600;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css"></head>
+<body><div id="game"><canvas id="cv"></canvas><a class="ico back" href="index.html" aria-label="В меню">←</a><button class="ico" id="mute"></button><div id="over" hidden></div></div>
+<script src="art.js"></script><script src="core.js"></script><script src="slide.js"></script><script>
+const st = Core.stage(), fx = new Core.Fx(), slide = Slide(st, fx), I = slide.I;
+Core.loop(slide.frame);
+Core.play({ live: slide.live, quit: () => Core.best('g2', slide.score()) });
+Core.panel(`<h1>Дуля с маслом</h1><div class="how"><div><img src="${I.raft.src}" alt="">Веди пальцем: дуля скользит и заносит</div><div><img src="${I.butter.src}" alt="">Масло тает. Собирай куски: больше масла – больше очков. Крупные лежат у опасностей</div><div><img src="${I.burner.src}" alt="">Плита топит, вилки и ножи режут</div><div><img src="${I.toast.src}" alt="">Тост – трамплин над опасностями</div></div><button class="btn" id="go">Поехали</button>`);
+Core.$('#go').onclick = slide.start;
+</script></body></html>

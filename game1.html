@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Отведи беду</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@900&family=Manrope:wght@600;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css"></head>
+<body><div id="game"><canvas id="cv"></canvas><a class="ico back" href="index.html" aria-label="В меню">←</a><button class="ico" id="mute"></button><div id="over" hidden></div></div>
+<script src="art.js"></script><script src="core.js"></script><script src="hands.js"></script><script src="slide.js"></script><script>
+const DAY = /[?&]day\b/.test(location.search) ? Core.daily() : null, KEY = DAY ? 'd' + DAY.seed : 'g1';
+const { W, clamp, lerp, rnd, pick, image, sfx, buzz, draw, text } = Core;
+const st = Core.stage(), cx = st.cx, fx = new Core.Fx(), LANES = [75, 195, 315], TIME = 60;
+const I = {}; for (const k in Art.threats) I[k] = image(Art.threats[k]());
+I.heart = image(Art.items.heart()); I.butter = image(Art.items.butter()); I.hut = image(Art.hut()); I.sun = image(Art.sunflower());
+const h = Core.hero(); I.fist = image(Art.fist(h)); I.gold = image(Art.fist({ ...h, skin: 'gold' })); I.happy = image(Art.fist({ ...h, face: 'happy' })); I.sleepy = image(Art.fist({ ...h, face: 'sleepy' }));
+const stars = Array.from({ length: 60 }, () => ({ x: rnd(0, W), y: Math.random(), r: rnd(.6, 2.2), p: rnd(0, 6) }));
+I.angry = image(Art.fist({ ...h, face: 'angry' }));
+for (const k of ['happy', 'angry', 'sleepy']) I['m_' + k] = I[k];
+let G, R = Math.random;
+const slide = Slide(st, fx, { bonus: true, time: 15, done(raw, eaten) { const score = Math.round(raw / 2); G.mode = 'back'; G.wait = 1.6; G.score += score; G.butter += eaten; G.lives = Math.min(G.cap, G.lives + 1); window.G = G; fx.p = []; fx.t = []; fx.say('Бонус +' + score, W / 2, st.H * .3, '#ffd23f', 26); fx.say('и жизнь!', W / 2, st.H * .3 + 40, '#ff9db4', 20); sfx.fan(); } });
+const zoneY = () => st.H - 268, hutY = () => st.H - 158;
+function reset() { G = { on: false, t: 0, score: 0, lives: 3, combo: 0, max: 0, gold: 0, hits: 0, foes: [], next: .6, fists: LANES.map(() => ({ t: 9, lock: 0 })), flash: 0, busy: [-9, -9, -9], bodies: [], seen: {}, tip: 0, mark: 0, lost: 0, mode: 'play', wait: 0, butter: 0, perfect: 0, golds: 0, mood: 'smirk', moodT: 0, cap: DAY && DAY.lives || 3 }; G.lives = G.cap; R = DAY ? Core.rng(DAY.seed) : Math.random; window.G = G; }
+reset();
+st.onfit = k => { if (G) G.foes.forEach(e => { e.y *= k; }); };
+const TIPS = { butter: 'Масло своё: не бей!', heart: 'Сердечко: пусть долетит!', monday: 'Понедельник: бей дважды', envy: 'Завистник прыгает вбок' }, ARM = { shirt: '#fff', sweater: '#2f6fd6', suit: '#2b2440', armor: '#8791a3', none: '#ff7d14' };
+
+function spawn() {
+  const free = [0, 1, 2].filter(i => G.t - G.busy[i] > .75);
+  const q = [R(), R(), R(), R(), R()]; // всегда пять чисел: порядок беды дня не сбивается
+  if (!free.length) return;
+  const at = (l, n) => l[n * l.length | 0], lane = at(free, q[0]);
+  let pool = ['eye', 'eye']; if (G.t > 7) pool.push('spam'); if (G.t > 15) pool.push('envy', 'envy'); if (G.t > 25) pool.push('monday'); if (DAY && DAY.pool) pool = DAY.pool;
+  const friend = G.t > 5 && q[1] < .16, type = friend ? (G.lives < G.cap && q[2] < .5 ? 'heart' : 'butter') : at(pool, q[3]);
+  let v = 165 + 165 * Math.min(2.2, G.t / 60); if (type === 'spam') v *= 1.22; if (type === 'monday') v *= .85;
+  G.busy[lane] = G.t;
+  const f = { type, friend, lane, x: LANES[lane], y: G.t < 1 ? 150 : -50, v, hp: type === 'monday' ? 2 : 1, jump: false, hurt: 0, s: rnd(0, 6) };
+  if (type === 'envy') { const n = [lane - 1, lane + 1].filter(i => free.includes(i)); if (n.length) { f.jump = true; f.to = at(n, q[4]); G.busy[f.to] = G.t; } }
+  if (TIPS[type] && !G.seen[type]) { G.seen[type] = 1; G.tip = 2.6; G.tipText = TIPS[type]; }
+  G.foes.push(f);
+}
+function punch(i) {
+  if (!G.on || G.mode !== 'play') return;
+  const f = G.fists[i]; if (f.lock > 0) return;
+  f.t = 0; f.view = i === 1 || Math.random() < .6 ? 'palm' : 'back'; const zy = zoneY(), gold = G.gold > 0;
+  let got = G.foes.filter(e => !e.friend && (gold ? e.y > zy - 210 : e.lane === i && Math.abs(e.y - zy) < 74)).sort((a, b) => b.y - a.y);
+  if (!gold) got = got.slice(0, 1);
+  if (got.length) { got.forEach(e => strike(e, Math.abs(e.y - zy) < 26)); f.lock = .1; return; }
+  const fr = G.foes.find(e => e.friend && e.lane === i && Math.abs(e.y - zy) < 60);
+  if (fr && !gold) { fr.dead = true; G.combo = 0; fx.say('Ой, это же своё!', fr.x, fr.y, '#ffb3c7', 15); fx.burst(fr.x, fr.y, ['#fff', '#ffb3c7'], 8, 150); sfx.miss(); f.lock = .3; return; }
+  if (gold) { f.lock = .1; return; }
+  G.fists.forEach(q => { q.lock = .45; }); G.combo = 0; fx.say('Мимо', LANES[i], zy - 50, '#c3b5ff', 15); sfx.miss();
+}
+function strike(e, perfect) {
+  if (--e.hp > 0 && G.gold <= 0) { e.y -= 125; e.hurt = .3; fx.burst(e.x, e.y + 100, ['#fff', '#ff3b3b'], 9, 180); fx.say('Ещё раз!', e.x, e.y + 60, '#fff', 15); sfx.pop(); G.score += 5; return; }
+  e.dead = true; G.bodies.push({ type: e.type, x: e.x, y: e.y, t: 0, vx: rnd(-1, 1) * 260 }); G.combo++; G.hits++; if (perfect) G.perfect++; if (G.combo % 5 === 0) mood('happy'); G.max = Math.max(G.max, G.combo);
+  const mult = 1 + Math.min(4, G.combo / 5 | 0), p = (perfect ? 20 : 10) * mult; G.score += p;
+  const cols = { eye: ['#9b55f2', '#fff', '#f0438f'], envy: ['#c8f24b', '#2f9e4f', '#fff'], monday: ['#ff3b3b', '#fff8ea'], spam: ['#ff8fc6', '#ffd23f', '#e0317f'] }[e.type];
+  fx.burst(e.x, e.y, cols, perfect ? 24 : 15, perfect ? 340 : 250); fx.ring(e.x, e.y, perfect ? '#ffd23f' : '#fff'); fx.shake = perfect ? 7 : 4;
+  fx.say(perfect ? pick(['Точно!', 'На тебе!', 'Получи!']) + ' +' + p : '+' + p, e.x, e.y - 40, perfect ? '#ffd23f' : '#fff', perfect ? 18 : 17);
+  perfect ? sfx.perfect() : sfx.hit(G.combo); buzz(perfect ? 25 : 12);
+  if (G.combo && G.combo % 15 === 0 && G.gold <= 0) { G.gold = 5; G.golds++; mood('happy', 2); fx.say('ЗОЛОТАЯ ДУЛЯ!', W / 2, st.H * .34, '#ffd23f', 25); sfx.fan(); }
+}
+const mood = (m, t = .9) => { G.mood = m; G.moodT = t; };
+function finish() {
+  G.on = false; const b = Core.best(KEY, G.score), old = G, win = G.mark > 0; sfx.hurt();
+  const fresh = Core.addRun({ hits: old.hits, perfect: old.perfect, gold: old.golds, butter: old.butter, combo: old.max, time: old.t });
+  setTimeout(() => { if (G !== old) return;
+    const card = { ...h, score: old.score, pose: h.pose === 'mascot' ? 'palm' : h.pose };
+    Core.panel(`<img class="mug" src="${(win || b.isNew ? I.happy : I.sleepy).src}" alt=""><h1>${win ? 'Крепкая дуля!' : 'Беда зашла на чай'}</h1><div class="score">${old.score}</div>${b.isNew ? '<span class="new">Новый рекорд!</span>' : `<p>${DAY ? 'Лучший за сегодня' : 'Рекорд'}: ${b.best}</p>`}<p>Продержался: ${Math.round(old.t)} с · Отбито: ${old.hits}<br>Лучшая серия: ${old.max}</p>${fresh.length ? `<p class="open">Открыто: ${fresh.map(Core.itemName).join(', ')}</p>` : ''}<button class="btn" id="go">Ещё раз</button><button class="btn alt" id="brag">Похвастаться</button><a class="btn alt" href="${fresh.length ? 'game3.html' : 'index.html'}">${fresh.length ? 'Примерить' : 'В меню'}</a>`);
+    Core.$('#go').onclick = start;
+    Core.$('#brag').onclick = async () => { Core.panel(`<div class="res"></div><button class="btn" id="sh">Отправить другу</button><button class="btn alt" id="sv">Сохранить картинку</button><button class="btn alt" id="go">Играть ещё</button><p id="msg" role="status" style="margin:12px 0 0">Картинку можно сохранить и долгим нажатием.</p>`); const say = t => { const e = Core.$('#msg'); if (e) e.textContent = t; }; Core.$('#go').onclick = start; Core.$('#sv').onclick = () => Core.save(card, say); Core.$('#sh').onclick = () => Core.share(card, 'Я отбил ' + old.hits + ' бед и набрал ' + old.score + '. А ты?', say); Core.showPng(card, Core.$('.res')); }; }, 700);
+}
+function start() { reset(); G.on = true; fx.p = []; fx.t = []; Core.hide(); sfx.good(); }
+
+const clouds = Array.from({ length: 5 }, (_, i) => ({ x: i * 110, y: .16 + (i * .37 % 1) * .3, s: .6 + (i * .53 % 1) * .7, v: 4 + i * 1.7 }));
+const flowers = Array.from({ length: 26 }, (_, i) => ({ x: (i * 61.8) % 390, y: 8 + (i * 23.7) % 46, c: ['#ff7d9d', '#ffd23f', '#fff', '#8fb8ff'][i % 4] }));
+function bg(t) {
+  const H = st.H, g = cx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#120a3a'); g.addColorStop(.45, '#4a1d86'); g.addColorStop(.75, '#c23c7c'); g.addColorStop(1, '#ff8a3c'); cx.fillStyle = g; cx.fillRect(-20, -20, W + 40, H + 40);
+  for (const s of stars) { cx.globalAlpha = .4 + .5 * Math.abs(Math.sin(t * 1.3 + s.p)); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(s.x, s.y * H * .55, s.r, 0, 7); cx.fill(); } cx.globalAlpha = 1;
+  const mx = 308, my = 150; let r = cx.createRadialGradient(mx, my, 20, mx, my, 120); r.addColorStop(0, 'rgba(255,233,168,.55)'); r.addColorStop(1, 'rgba(255,233,168,0)'); cx.fillStyle = r; cx.fillRect(mx - 120, my - 120, 240, 240);
+  cx.fillStyle = '#ffe9a8'; cx.beginPath(); cx.arc(mx, my, 40, 0, 7); cx.fill(); cx.fillStyle = '#f3cf77'; for (const [a, b, c] of [[-14, -10, 8], [12, 12, 11], [14, -16, 5]]) { cx.beginPath(); cx.arc(mx + a, my + b, c, 0, 7); cx.fill(); }
+  for (const c of clouds) { const x = (c.x + t * c.v) % (W + 240) - 120, y = c.y * H; cx.fillStyle = 'rgba(255,190,230,.16)'; cx.beginPath(); for (const [a, b, q] of [[-44, 6, 20], [-16, -6, 28], [18, -2, 24], [46, 8, 17]]) { cx.moveTo(x + a * c.s + q * c.s, y + b * c.s); cx.arc(x + a * c.s, y + b * c.s, q * c.s, 0, 7); } cx.fill(); }
+  const hill = (y, a, c, p) => { cx.fillStyle = c; cx.beginPath(); cx.moveTo(-20, H + 20); for (let x = -20; x <= W + 20; x += 10) cx.lineTo(x, y + Math.sin(x / 62 + p) * a); cx.lineTo(W + 20, H + 20); cx.fill(); };
+  hill(H - 205, 24, '#6b2a86', 1); hill(H - 150, 18, '#3f2272', 3.4); hill(H - 84, 9, '#1f6b4f', 5); hill(H - 60, 8, '#14503f', 2);
+  for (const f of flowers) { cx.fillStyle = f.c; cx.beginPath(); cx.arc(f.x, H - 56 + f.y, 2.6, 0, 7); cx.fill(); }
+}
+Core.loop((dt, t) => {
+  if (G.mode === 'slide') { slide.frame(dt, t); return; }
+  if (G.on && G.mode !== 'play') { G.wait -= dt; if (G.wait <= 0) { if (G.mode === 'intro') { G.mode = 'slide'; slide.start(); return; } G.mode = 'play'; G.next = .5; } }
+  G.moodT = Math.max(0, G.moodT - dt);
+  const zy = zoneY(), hy = hutY(), H = st.H;
+  if (G.on && G.mode === 'play') {
+    G.t += dt; G.next -= dt; G.gold = Math.max(0, G.gold - dt);
+    if (G.next <= 0) { spawn(); G.next = Math.max(.34, 1.1 - .64 * G.t / 60) * (.85 + .3 * R()) * (DAY ? DAY.gap : 1); }
+    if (G.t / TIME >= G.mark + 1) { G.mark++; G.score += 300; fx.say(G.mark === 1 ? 'Минута! +300' : G.mark + ' мин! +300', W / 2, H * .3, '#7fe3c0', 26); sfx.fan(); mood('happy', 2); G.mode = 'intro'; G.wait = 1.7; for (const e of G.foes) if (!e.friend) { G.bodies.push({ type: e.type, x: e.x, y: e.y, t: 0, vx: rnd(-1, 1) * 260 }); fx.burst(e.x, e.y, ['#ffd23f', '#fff'], 8); } G.foes = []; fx.say('Держись, масло!', W / 2, H * .3 + 42, '#ffd23f', 22); }
+    for (const e of G.foes) {
+      e.y += e.v * dt; e.hurt = Math.max(0, e.hurt - dt);
+      if (e.jump && e.y > zy - 250) { e.jump = false; e.lane = e.to; }
+      e.x = lerp(e.x, LANES[e.lane], 1 - Math.exp(-dt * 11));
+      if (e.y > hy) { e.dead = true;
+        if (e.type === 'heart') { G.lives = Math.min(G.cap, G.lives + 1); fx.say('+1 жизнь', e.x, hy - 20, '#ff9db4', 18); fx.burst(e.x, hy, ['#ff7d9d', '#fff'], 14); sfx.good(); }
+        else if (e.friend) { G.score += 50; fx.say('Маслице! +50', e.x, hy - 20, '#ffe27a', 17); fx.burst(e.x, hy, ['#ffe272', '#fff'], 14); sfx.good(); }
+        else { if (G.t > 10 || !G.lost || DAY) G.lives--; G.lost++; G.combo = 0; mood('angry', 1.4); G.flash = 1; fx.shake = 14; fx.burst(e.x, hy, ['#160a1e', '#e02508', '#ffb02e'], 22); sfx.hurt(); buzz(90); if (G.lives <= 0) { finish(); break; } }
+      }
+    }
+    G.foes = G.foes.filter(e => !e.dead);
+  }
+  G.tip = Math.max(0, G.tip - dt); for (const q of G.bodies) { q.t += dt; q.x += q.vx * dt; q.y -= (520 - q.t * 900) * dt; } G.bodies = G.bodies.filter(q => q.t < .45);
+  G.flash = Math.max(0, G.flash - dt * 2.5); fx.step(dt); for (const f of G.fists) { f.t += dt; f.lock -= dt; }
+
+  cx.save(); if (fx.shake) cx.translate(rnd(-1, 1) * fx.shake, rnd(-1, 1) * fx.shake);
+  bg(t);
+  draw(cx, I.sun, 32, H - 92, 54, Math.sin(t * 1.4) * .05); draw(cx, I.sun, 356, H - 86, 60, Math.sin(t * 1.4 + 1) * .05);
+  cx.lineWidth = 3; cx.strokeStyle = Art.INK; for (const x of [-4, 14, 52, 352, 374]) { cx.fillStyle = '#c98a4a'; cx.beginPath(); cx.moveTo(x, H - 38); cx.lineTo(x, H - 92); cx.lineTo(x + 8, H - 102); cx.lineTo(x + 16, H - 92); cx.lineTo(x + 16, H - 38); cx.closePath(); cx.fill(); cx.stroke(); }
+  draw(cx, I.hut, W / 2, H - 112, 238, 0, 1, 1 + Math.sin(t * 2) * .006);
+  { const g = cx.createRadialGradient(W / 2, H - 100, 10, W / 2, H - 100, 150); g.addColorStop(0, 'rgba(255,214,110,.28)'); g.addColorStop(1, 'rgba(255,214,110,0)'); cx.fillStyle = g; cx.fillRect(0, H - 250, W, 250); }
+  const sad = G.moodT > 0 ? G.mood : 'smirk', jump = G.moodT > 0 && sad === 'happy' ? Math.abs(Math.sin(t * 12)) * 12 : 0;
+  draw(cx, sad === 'smirk' ? I.fist : I['m_' + sad], W / 2, H - 58 - jump + Math.sin(t * 3) * 1.5, 72, Math.sin(t * 2.2) * .05);
+  LANES.forEach((x, i) => {
+    const near = G.foes.some(e => !e.friend && e.lane === i && Math.abs(e.y - zy) < 74), c = G.gold > 0 ? '#ffd23f' : near ? '#fff' : '#c9a5ff';
+    cx.save(); cx.translate(x, zy); cx.fillStyle = near ? 'rgba(255,210,63,.38)' : 'rgba(30,10,60,.4)'; cx.beginPath(); cx.arc(0, 0, 50, 0, 7); cx.fill();
+    cx.rotate(t * .5); cx.strokeStyle = Art.INK; cx.lineWidth = 9; cx.beginPath(); cx.arc(0, 0, 50, 0, 7); cx.stroke(); cx.strokeStyle = c; cx.lineWidth = near ? 6 : 4; cx.setLineDash([16, 10.18]); cx.beginPath(); cx.arc(0, 0, 50, 0, 7); cx.stroke(); cx.restore();
+  });
+  for (const e of G.foes) {
+    const w = e.friend ? 70 : 95, q = Math.sin(t * 7 + e.s);
+    if (e.friend) { const r = cx.createRadialGradient(e.x, e.y, 10, e.x, e.y, 52); r.addColorStop(0, 'rgba(255,245,190,.85)'); r.addColorStop(1, 'rgba(255,245,190,0)'); cx.fillStyle = r; cx.fillRect(e.x - 52, e.y - 52, 104, 104); }
+    if (e.jump) text(cx, e.to > e.lane ? '»' : '«', e.x + (e.to > e.lane ? 54 : -54), e.y, 26, '#c8f24b');
+    draw(cx, I[e.type], e.x + (e.hurt ? rnd(-5, 5) : 0), e.y, w, q * .08, 1 + q * .04, 1 - q * .04);
+  }
+  for (const q of G.bodies) { cx.globalAlpha = 1 - q.t / .45; draw(cx, I[q.type], q.x, q.y, 94, q.t * 14 * Math.sign(q.vx), q.t < .07 ? 1.35 : 1 - q.t, q.t < .07 ? .6 : 1 - q.t); cx.globalAlpha = 1; }
+  if (DAY && DAY.fog) { const g = cx.createLinearGradient(0, 0, 0, zy - 60); g.addColorStop(0, 'rgba(196,170,230,.97)'); g.addColorStop(.72, 'rgba(196,170,230,.96)'); g.addColorStop(1, 'rgba(196,170,230,0)'); cx.fillStyle = g; cx.fillRect(-20, -20, W + 40, zy - 40); }
+  G.fists.forEach((f, i) => { if (f.t > .36) return;
+    const u = f.t < .06 ? f.t / .06 : f.t < .2 ? 1 : 1 - (f.t - .2) / .16, x = LANES[i];
+    if (f.t < .16) { cx.save(); cx.translate(x, zy); cx.rotate(f.t * 4); cx.fillStyle = '#fff3b0'; cx.strokeStyle = Art.INK; cx.lineWidth = 4; cx.beginPath(); for (let a = 0; a < 20; a++) { const q = a % 2 ? 36 : 64; cx.lineTo(Math.cos(a * .314) * q, Math.sin(a * .314) * q); } cx.closePath(); cx.stroke(); cx.fill(); cx.restore(); }
+    const v = f.view || 'palm', img = Hands.make(v, G.gold > 0 ? 'gold' : h.skin); if (!img) { draw(cx, I.fist, x, lerp(H + 130, zy + 48, u), 122); return; }
+    // левая рука из левого угла, правая из правого, средняя снизу
+    const tip = Hands.TIP[v], k = i === 1 ? .64 : .52, rot = i === 1 ? .8 : .22, far = (1 - u) * 330, dir = i === 1 ? 1.5 : .9;
+    cx.save(); cx.translate(x, zy + 12); if (i === 0) cx.scale(-1, 1); cx.translate(Math.cos(dir) * far, Math.sin(dir) * far); cx.rotate(rot); const z = k * (u > .95 ? 1.05 : 1); cx.scale(z, z); cx.drawImage(img, -tip[0] - 14, -tip[1] - 12); cx.restore();
+  });
+  fx.draw(cx); cx.restore();
+  if (G.flash) { cx.fillStyle = `rgba(224,37,8,${G.flash * .4})`; cx.fillRect(0, 0, W, H); }
+  if (G.gold > 0) { const g = cx.createRadialGradient(W / 2, H * .5, H * .26, W / 2, H * .5, H * .62), a = .55 + .2 * Math.sin(t * 9); g.addColorStop(0, 'rgba(255,200,40,0)'); g.addColorStop(1, `rgba(255,200,40,${a})`); cx.fillStyle = g; cx.fillRect(0, 0, W, H); if (Math.random() < .3) fx.p.push({ x: rnd(0, W), y: H, vx: 0, vy: -rnd(300, 560), r: rnd(3, 6), c: '#ffe27a', l: 1, d: .9, a: 0, star: true }); }
+  // HUD
+  Core.strip(cx, 150 + st.top); cx.save(); cx.translate(0, st.top);
+  text(cx, String(G.score), W / 2, 32, 28, '#fff'); for (let i = 0; i < G.cap; i++) { cx.globalAlpha = i < G.lives ? 1 : .25; draw(cx, I.heart, W / 2 + (i - (G.cap - 1) / 2) * 34, 66, 28); } cx.globalAlpha = 1;
+  cx.fillStyle = Art.INK; cx.beginPath(); cx.roundRect(64, 88, 262, 14, 7); cx.fill(); cx.fillStyle = '#ffc21a'; cx.beginPath(); cx.roundRect(67, 91, Math.max(8, 256 * (G.t / TIME % 1)), 8, 4); cx.fill();
+  if (G.combo > 2) text(cx, `серия ${G.combo}  ×${1 + Math.min(4, G.combo / 5 | 0)}`, W / 2, 122, 16, '#ffd23f');
+  cx.restore(); if (G.tip > 0) text(cx, G.tipText, W / 2, 158 + st.top, 17, '#7fe3c0', 'center', Math.min(1, G.tip * 2));
+});
+st.cv.addEventListener('pointerdown', e => { e.preventDefault(); const x = st.pos(e).x; punch(x < 135 ? 0 : x < 255 ? 1 : 2); });
+addEventListener('keydown', e => { if (e.repeat) return; const i = { ArrowLeft: 0, KeyA: 0, Digit1: 0, ArrowDown: 1, ArrowUp: 1, KeyS: 1, Digit2: 1, ArrowRight: 2, KeyD: 2, Digit3: 2 }[e.code]; if (i != null && G.on) { e.preventDefault(); punch(i); } });
+Core.play({ live: () => G.on, quit: () => { Core.best(KEY, G.score); Core.addRun({ hits: G.hits, perfect: G.perfect, gold: G.golds, butter: G.butter, combo: G.max, time: G.t }); } });
+Core.panel(`<img class="mug" src="${I.fist.src}" alt=""><h1>${DAY ? DAY.name : 'Отведи беду'}</h1>${DAY ? `<p>Беда дня: ${DAY.note.toLowerCase()}. Попыток сколько угодно, в зачёт идёт лучшая.</p>` : ''}<div class="how"><div><img src="${I.eye.src}" alt="">Беда вошла в круг – жми на эту дорожку</div></div><p>Не спеши: промах сбивает все руки. 15 подряд – золотая дуля, каждая минута – масляный бонус.</p><button class="btn" id="go">Показать дулю</button>`);
+Core.$('#go').onclick = start;
+</script></body></html>

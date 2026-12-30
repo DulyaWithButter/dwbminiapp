@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Мастерская оберегов</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@900&family=Manrope:wght@600;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css">
+<style>
+#game{display:flex;flex-direction:column;background:radial-gradient(circle at 50% 28%,#7a2a8f,#2a0f4a 62%,#160a1e);padding-top:calc(60px + env(safe-area-inset-top));touch-action:pan-x pan-y;overflow-y:auto}
+h1.t{position:absolute;top:calc(20px + env(safe-area-inset-top));left:62px;right:62px;margin:0;text-align:center;font:900 16px/1.4 Unbounded,"Arial Black",sans-serif}
+#view{flex:1 0 170px;position:relative}
+#view>div{position:absolute;inset:4px 16px 12px;transition:transform .15s;filter:drop-shadow(0 14px 20px #0008)}
+#view svg{width:100%;height:100%;display:block}
+.pop{animation:pop .3s cubic-bezier(.2,1.8,.5,1)}@keyframes pop{from{transform:scale(.93) rotate(-2deg)}}
+.box{background:var(--paper);color:var(--ink);border-radius:26px 26px 0 0;border-top:5px solid var(--ink);padding:12px 0 calc(12px + env(safe-area-inset-bottom))}
+.row{display:flex;gap:8px;overflow-x:auto;padding:2px 14px 10px;scrollbar-width:none;touch-action:pan-x}.row::-webkit-scrollbar{display:none}
+.tab{flex:none;min-height:44px;border:0;border-radius:99px;background:#ecdcc4;color:var(--ink);font:800 14px Manrope,sans-serif;padding:0 16px;cursor:pointer}
+.tab[aria-pressed=true]{background:var(--ink);color:#ffd23f}
+.opt{flex:none;width:82px;border:3px solid transparent;border-radius:16px;background:#fff;padding:6px 4px;font:800 12px/1.2 Manrope,sans-serif;color:var(--ink);cursor:pointer}
+.opt svg{display:block;height:62px;width:auto;margin:0 auto 4px}.opt[aria-pressed=true]{border-color:var(--red);background:#ffe9c2}
+.opt.txt{width:auto;padding:0 16px;height:98px;font-size:15px}
+.act{display:grid;grid-template-columns:56px 1fr;gap:10px;padding:0 14px}.act .btn{margin:0}
+#to{width:calc(100% - 28px);margin:0 14px 10px;height:46px;border:3px solid var(--ink);border-radius:14px;padding:0 14px;font:700 16px Manrope,sans-serif;background:#fff;color:var(--ink);user-select:text;-webkit-user-select:text}
+#charge{position:relative;overflow:hidden;touch-action:none}#charge i{position:absolute;inset:0;background:#ff7a1a;transform-origin:0 0;transform:scaleX(0)}#charge span{position:relative}
+.opt{position:relative}.opt img{display:block;height:62px;margin:0 auto 4px}.opt.locked svg{filter:grayscale(1) opacity(.45)}.opt i{position:absolute;top:4px;right:4px;background:var(--ink);color:#ffd23f;border-radius:8px;padding:3px 6px;font:800 11px Manrope,sans-serif}
+#tip{margin:0 16px 8px;min-height:20px;font-weight:700;font-size:14px;color:#8a1503}#tip:empty{display:none}
+#fxc{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+</style></head>
+<body><div id="game"><h1 class="t">Мастерская оберегов</h1><a class="ico back" href="index.html" aria-label="В меню">←</a><button class="ico" id="mute"></button>
+<div id="view"><div id="card"></div></div>
+<div class="box"><div class="row" id="tabs"></div><div class="row" id="opts"></div><p id="tip" role="status"></p><input id="to" maxlength="18" placeholder="Кому оберег? Имя, можно не писать" aria-label="Кому оберег" autocomplete="off">
+<div class="act"><button class="btn alt" id="dice" aria-label="Случайный набор"></button><button class="btn" id="charge"><i></i><span>Держи и заряжай</span></button></div></div>
+<div id="over" hidden></div></div>
+<script src="art.js"></script><script src="core.js"></script><script src="hands.js"></script><script>
+const { $, store, sfx, pick, buzz } = Core;
+const FROM = ['от сглаза', 'от завистников', 'от понедельников', 'от спама', 'от дедлайнов', 'от злого босса', 'от пробок', 'на удачу'];
+const names = o => Object.keys(o).map(k => [k, o[k].name || o[k]]);
+const TABS = { pose: ['Поза', names(Art.POSES)], skin: ['Цвет', names(Art.SKINS)], face: ['Лицо', names(Art.FACES)], hat: ['Шапка', names(Art.HATS)], sleeve: ['Рукав', names(Art.SLEEVES)], ring: ['Кольцо', names(Art.RINGS)], card: ['Фон', names(Art.CARDS)], from: ['От чего', FROM.map(f => [f, f])] };
+const h = Core.hero(); if (!FROM.includes(h.from)) h.from = FROM[0];
+let tab = 'pose', hand = ''; window.H = h;
+for (const k of ['skin', 'hat', 'ring', 'sleeve', 'card']) if (Core.lock(k + '.' + h[k])) h[k] = Core.DEFAULT[k];
+function save() { store.set('hero', h); }
+async function show(pop) { hand = await Core.handUrl(h); const c = $('#card'); c.innerHTML = Art.card({ ...h, hand }); if (pop) { c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); } }
+function tabs() {
+  $('#tabs').innerHTML = Object.keys(TABS).map(k => `<button class="tab" data-k="${k}" aria-pressed="${k === tab}">${TABS[k][0]}</button>`).join('');
+  $('#tabs').querySelectorAll('button').forEach(b => b.onclick = () => { tab = b.dataset.k; tabs(); opts(); b.scrollIntoView && $('#tabs').querySelector('[aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' }); sfx.pop(); });
+}
+async function opts() {
+  const mine = tab, o = $('#opts'), wear = ['face', 'hat', 'sleeve', 'ring'].includes(tab), prev = {};
+  if (tab === 'pose') for (const k of ['palm', 'back']) prev[k] = await Core.handUrl({ ...h, pose: k });
+  if (mine !== tab) return;
+  o.innerHTML = TABS[tab][1].map(([k, n]) => {
+    if (tab === 'from') return `<button class="opt txt" data-v="${k}" aria-pressed="${h.from === k}">${n}</button>`;
+    const l = Core.lock(tab + '.' + k), pic = prev[k] ? `<img src="${prev[k]}" alt="">` : tab === 'card' ? Art.card({ ...h, card: k, hand: '', score: 0 }) : Art.fist({ ...h, [tab]: k });
+    return `<button class="opt${l ? ' locked' : ''}" data-v="${k}" aria-pressed="${h[tab] === k}">${pic}${n}${l ? '<i>' + Math.min(l.have, l.need) + '/' + l.need + '</i>' : ''}</button>`; }).join('');
+  o.scrollLeft = 0; const on = o.querySelector('[aria-pressed=true]'); if (on) o.scrollLeft = on.offsetLeft - 120;
+  $('#tip').textContent = wear && h.pose !== 'mascot' ? 'Наряды носит маскот: выбери его во вкладке «Поза».' : '';
+  o.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const l = tab === 'from' ? null : Core.lock(tab + '.' + b.dataset.v);
+    if (l) { $('#tip').textContent = l.text + ': ' + l.have + ' из ' + l.need; sfx.miss(); return; }
+    h[tab] = b.dataset.v; if (wear) h.pose = 'mascot'; $('#tip').textContent = ''; save(); show(true); o.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); sfx.good(); });
+}
+$('#dice').innerHTML = Core.icon('dice'); $('#dice').style.cssText = 'display:grid;place-items:center;padding:0'; $('#to').value = h.to; $('#to').oninput = e => { h.to = Core.clean(e.target.value); save(); show(); };
+$('#dice').onclick = () => { for (const k in TABS) h[k] = pick(TABS[k][1].filter(x => k === 'from' || !Core.lock(k + '.' + x[0])))[0]; save(); show(true); opts(); sfx.fan(); };
+
+// зарядка удержанием
+let p = 0, hold = false, raf = 0, last = 0, doneAt = 0;
+const btn = $('#charge'), bar = btn.querySelector('i');
+function tick(t) {
+  const dt = Math.min((t - last) / 1000, .05); last = t; p = Math.max(0, Math.min(1, p + (hold ? dt / 1.3 : -dt * 2)));
+  bar.style.transform = `scaleX(${p})`; $('#card').style.transform = p ? `scale(${1 + p * .06}) rotate(${Math.sin(t / 28) * p * 2.2}deg)` : '';
+  if (p >= 1) { hold = false; p = 0; bar.style.transform = 'scaleX(0)'; $('#card').style.transform = ''; raf = 0; result(); return; }
+  if (hold || p > 0) raf = requestAnimationFrame(tick); else raf = 0;
+}
+const press = e => { e.preventDefault(); if (performance.now() - doneAt < 400) return; hold = true; last = performance.now(); sfx.pop(); if (!raf) raf = requestAnimationFrame(tick); };
+const lift = () => { hold = false; };
+btn.addEventListener('pointerdown', e => { try { btn.setPointerCapture(e.pointerId); } catch (_) {} press(e); }); btn.addEventListener('pointerup', lift); btn.addEventListener('pointercancel', lift); btn.addEventListener('lostpointercapture', lift);
+btn.addEventListener('keydown', e => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) press(e); }); btn.addEventListener('keyup', lift);
+
+const png = () => Core.cardPng(h);
+function result() {
+  sfx.fan(); buzz(60); save();
+  Core.panel(`<div class="res">${Art.card({ ...h, hand })}</div><h1>Оберег заряжен!</h1><button class="btn" id="share">Отправить другу</button><button class="btn alt" id="dl">Сохранить картинку</button><button class="btn alt" id="close">Собрать другой</button><p id="msg" style="margin:12px 0 0" role="status">Картинку можно сохранить и долгим нажатием.</p>`);
+  const say = t => { const e = $('#msg'); if (e) e.textContent = t; };
+  Core.showPng(h, $('.res')); $('#dl').onclick = () => Core.save(h, say); $('#share').onclick = () => Core.share(h, 'Держи оберег ' + h.from + '!', say);
+  $('#close').onclick = () => { Core.hide(); doneAt = performance.now(); };
+}
+tabs(); opts(); show();
+</script></body></html>
